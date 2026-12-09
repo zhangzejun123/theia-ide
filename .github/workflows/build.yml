@@ -293,6 +293,10 @@ jobs:
         if: runner.os == 'Windows' && github.event_name != 'pull_request'
         shell: bash
         run: |
+          # @theia/* 的 CJS shim（index.cjs/index.d.cts，官方 1.77 ESM 迁移形态）补发 index.d.ts，
+          # 让下游老式 moduleResolution（node/node10）也能解析类型；exports/nodenext 消费端不受影响
+          find build-cache-all/node_modules/@theia -name 'index.d.cts' \
+            -exec sh -c 'cp "$1" "${1%.d.cts}.d.ts"' _ {} \;
           cp resources/migrate_node_modules.py build-cache-all/
           7z a -t7z -mx=9 "build-cache-all.7z" "build-cache-all/"
 
