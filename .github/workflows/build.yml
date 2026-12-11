@@ -85,6 +85,20 @@ jobs:
           node-version: ${{ matrix.node }}
           registry-url: "https://registry.npmjs.org"
 
+      # npm 11.21.2+ bundles libnpmexec >= 10.3.5 (npm/cli#10044): on Windows, npx now
+      # spawns bins as `cmd.exe /d /s /c ""<name>" args"`. The quoting triggers a cmd.exe
+      # quirk (npm/cli#10351, unfixed): `%~dp0` inside a .bin shim invoked as a quoted
+      # bare name resolves to the CWD instead of the shim directory. yarn's shim runs
+      # `node "%~dp0\..\@electron\rebuild\lib\cli.js"`, which then resolves one folder
+      # too high — applications\@electron\rebuild\lib\cli.js -> MODULE_NOT_FOUND in
+      # `theia rebuild:electron` (Linux is unaffected: the .sh shim derives $basedir
+      # from $0). No fixed npm has been released yet, so pin the last clean npm
+      # (11.21.1, libnpmexec 10.3.4).
+      - name: Pin npm 11.21.1 on Windows (npx %~dp0 regression)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: npm install -g npm@11.21.1
+
       - name: Enable corepack (Linux container)
         if: runner.os == 'Linux'
         shell: bash
@@ -108,12 +122,19 @@ jobs:
 
       # GCC before 13 (ubuntu-22.04 ships 11 and 12) cannot compile the V8 headers of Electron 44
       # 本 fork 的 Linux job 在 ubuntu:20.04 容器内运行，clang-15 已在 Install base tools 步骤安装
+      # Electron 42 的 V8 头文件使用不带限定的全局 nullptr_t（Electron >= 43 已改为 std::nullptr_t），
+      # 而 clang 自带的 stddef.h 只在 MSVC 目标下定义全局别名，容器里 GCC 11 的 libstdc++ 头
+      # 也只暴露 std::nullptr_t —— native-keymap 等 addon 重编会报 unknown type name 'nullptr_t'。
+      # 用 -include 注入一行全局 using 别名（与 clang 自身 MSVC 路径同款手法），对 Electron 44 头文件无任何影响。
       - name: Use Clang on Linux
         if: runner.os == 'Linux'
         shell: bash
         run: |
+          printf '#include <cstddef>\nusing std::nullptr_t;\n' > /usr/local/include/nullptr-shim.h
+          printf '#!/bin/sh\nexec clang++-15 -include /usr/local/include/nullptr-shim.h "$@"\n' > /usr/local/bin/clang++-15-shim
+          chmod +x /usr/local/bin/clang++-15-shim
           echo "CC=clang-15" >> "$GITHUB_ENV"
-          echo "CXX=clang++-15" >> "$GITHUB_ENV"
+          echo "CXX=clang++-15-shim" >> "$GITHUB_ENV"
 
       - name: Install dependencies
         shell: bash
